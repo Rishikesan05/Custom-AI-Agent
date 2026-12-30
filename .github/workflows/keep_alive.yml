@@ -2,8 +2,8 @@ name: Keep Streamlit Apps Awake
 
 on:
   schedule:
-    # Runs every hour at minute 0 (UTC)
-    - cron: '0 * * * *'
+    # Runs every 6 hours with a real headless browser so Streamlit WebSocket stays active
+    - cron: '0 */6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -13,17 +13,38 @@ jobs:
   keep_alive:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Streamlit Apps
+      - name: Wake and Keep Streamlit Apps Alive (Headless Chromium)
         run: |
-          echo "Pinging AI Document Search..."
-          curl -s -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" \
-            -o /dev/null -w "AI-Document-Search Status: %{http_code}\n" \
-            https://aidoc-rishiware.streamlit.app/ || true
+          python3 -m pip install --quiet playwright
+          playwright install chromium
+          python3 - <<'EOF'
+          from playwright.sync_api import sync_playwright
 
-          echo "Pinging Custom AI Agent..."
-          curl -s -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" \
-            -o /dev/null -w "Custom-AI-Agent Status: %{http_code}\n" \
-            https://aiagent-rishiware.streamlit.app/ || true
+          URLS = [
+              "https://aidoc-rishiware.streamlit.app/",
+              "https://aiagent-rishiware.streamlit.app/",
+          ]
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              for url in URLS:
+                  page = browser.new_page()
+                  print(f"Visiting {url} ...")
+                  page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                  page.wait_for_timeout(5000)
+
+                  wake_btn = page.get_by_role("button", name="Yes, get this app back up!")
+                  if wake_btn.count() > 0 and wake_btn.first.is_visible():
+                      print(f"App was asleep -> clicking wake button for {url}")
+                      wake_btn.first.click()
+                      page.wait_for_timeout(35000)
+
+                  # Wait in case Streamlit app renders inside iframe
+                  page.wait_for_timeout(15000)
+                  print(f"Done checking {url} (title: {page.title()})")
+                  page.close()
+              browser.close()
+          EOF
 
       - name: Checkout repository
         uses: actions/checkout@v4
